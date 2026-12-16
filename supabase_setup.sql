@@ -98,3 +98,39 @@ begin
   return json_build_object('ok', true, 'company_id', c.id, 'name', c.name);
 end $$;
 grant execute on function bb_join_company(text, text) to authenticated;
+
+-- 6) DEALER PRICING PACKS — the dealer sends a pricing pack to ONE customer
+--    email; only that customer can read it, only the dealer admin emails can
+--    send. Safe to run more than once.
+create table if not exists dealer_packs (
+  id uuid primary key default gen_random_uuid(),
+  to_email text not null,
+  from_email text,
+  title text,
+  pack jsonb not null,
+  created_at timestamptz not null default now(),
+  applied_at timestamptz
+);
+alter table dealer_packs enable row level security;
+
+-- the addressed customer (or the sender) can see a pack
+drop policy if exists packs_read on dealer_packs;
+create policy packs_read on dealer_packs for select to authenticated
+  using (
+    lower(to_email) = lower(coalesce(auth.jwt()->>'email',''))
+    or lower(coalesce(from_email,'')) = lower(coalesce(auth.jwt()->>'email',''))
+  );
+
+-- only the dealer admin emails can send
+drop policy if exists packs_send on dealer_packs;
+create policy packs_send on dealer_packs for insert to authenticated
+  with check (
+    lower(coalesce(auth.jwt()->>'email','')) in
+      ('thebarndobuilders@gmail.com', 'beau@thebarndobuilders.com')
+  );
+
+-- the addressed customer can mark a pack applied
+drop policy if exists packs_mark_applied on dealer_packs;
+create policy packs_mark_applied on dealer_packs for update to authenticated
+  using (lower(to_email) = lower(coalesce(auth.jwt()->>'email','')))
+  with check (lower(to_email) = lower(coalesce(auth.jwt()->>'email','')));
